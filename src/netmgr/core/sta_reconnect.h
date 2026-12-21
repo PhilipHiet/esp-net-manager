@@ -13,6 +13,8 @@ public:
 
     bool due(uint32_t now_ms, bool ap_has_clients) const;
     void on_attempt(uint32_t now_ms);
+    // Also called by the Manager as a reset after an apply job or a return
+    // to Ethernet.
     void on_connected();
 
 private:

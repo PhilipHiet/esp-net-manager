@@ -18,7 +18,9 @@ public:
 
     void record(uint32_t now_ms, Interface from, Interface to);
     size_t size() const { return size_; }
-    const SwitchEvent& at(size_t i) const;  // 0 = newest
+    // 0 = newest. Out of range clamps to the oldest entry; on an empty log
+    // it returns a zeroed event.
+    const SwitchEvent& at(size_t i) const;
 
 private:
     SwitchEvent events_[kCapacity];

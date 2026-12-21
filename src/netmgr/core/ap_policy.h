@@ -21,7 +21,8 @@ class ApPolicy {
 public:
     explicit ApPolicy(const ApTimings& t = {}) : t_(t), link_backoff_ms_(t.link_backoff_initial_ms) {}
 
-    // any_ip: Ethernet (with link) or WiFi STA holds an IP.
+    // any_ip: Ethernet or WiFi STA holds an IP. Ethernet "has IP" = link up
+    // AND IPv4 address assigned.
     // nothing_to_wait_for: no Ethernet hardware and no stored WiFi -> open at once.
     ApAction update(uint32_t now_ms, bool any_ip, bool eth_link_up, bool nothing_to_wait_for);
 

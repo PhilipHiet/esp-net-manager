@@ -19,11 +19,15 @@ struct ApplyTimings {
     uint32_t gateway_check_interval_ms = 1000;
 };
 
+// has_ip, gateway_reachable and wifi_failure must reflect only events seen
+// AFTER the ApplyCandidate command was executed: the Manager clears its
+// cached flags when it executes ApplyCandidate. A disconnect caused by
+// tearing down the old link (e.g. ASSOC_LEAVE) must not map to wifi_failure.
 struct ApplyObservation {
-    bool link_up;
-    bool has_ip;
-    bool gateway_reachable;
-    WifiFailure wifi_failure;
+    bool link_up = false;
+    bool has_ip = false;
+    bool gateway_reachable = false;
+    WifiFailure wifi_failure = WifiFailure::None;
 };
 
 // Test-then-save job. Holds no settings: the caller executes the returned

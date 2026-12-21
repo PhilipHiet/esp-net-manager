@@ -16,11 +16,11 @@ struct FailoverTimings {
 };
 
 struct FailoverInput {
-    uint32_t now_ms;
-    bool eth_present;
-    bool eth_has_ip;  // link up AND has IP
-    bool wifi_configured;
-    bool wifi_has_ip;
+    uint32_t now_ms = 0;
+    bool eth_present = false;
+    bool eth_has_ip = false;  // Ethernet "has IP" = link up AND IPv4 address assigned
+    bool wifi_configured = false;
+    bool wifi_has_ip = false;
 };
 
 // Ethernet wins, WiFi STA is the fallback. Pure logic with a wrapping clock.
