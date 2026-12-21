@@ -1,0 +1,16 @@
+{
+  "name": "esp-net-manager",
+  "version": "0.1.0",
+  "description": "Network manager for ESP32 and ESP8266: WiFi, Ethernet, failover and web UI",
+  "license": "MIT",
+  "frameworks": ["arduino", "espidf"],
+  "platforms": ["espressif32", "espressif8266"],
+  "dependencies": [
+    { "name": "ArduinoJson", "owner": "bblanchon", "version": "7.4.3" }
+  ],
+  "build": {
+    "flags": ["-std=gnu++17"],
+    "includeDir": "src",
+    "srcDir": "src"
+  }
+}
