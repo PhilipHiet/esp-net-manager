@@ -1,0 +1,65 @@
+#pragma once
+#include <cstdint>
+#include "netmgr/core/types.h"
+
+namespace netmgr {
+
+struct FailoverTimings {
+    uint32_t eth_to_wifi_ms = 30000;
+    uint32_t boot_wifi_delay_ms = 30000;
+    uint32_t return_holdoff_ms = 10000;
+    uint32_t return_holdoff_max_ms = 600000;
+    uint32_t settle_ms = 60000;
+    uint32_t flap_window_ms = 300000;
+    uint32_t stable_reset_ms = 1800000;
+};
+
+struct FailoverInput {
+    uint32_t now_ms;
+    bool eth_present;
+    bool eth_has_ip;  // link up AND has IP
+    bool wifi_configured;
+    bool wifi_has_ip;
+};
+
+// Ethernet wins, WiFi STA is the fallback. Pure logic with a wrapping clock.
+// Return hold-off doubles on each flap (Ethernet lost again shortly after a
+// return, or still without IP after the post-return PHY settle window).
+class FailoverPolicy {
+public:
+    explicit FailoverPolicy(const FailoverTimings& t = {})
+        : t_(t), holdoff_ms_(t.return_holdoff_ms) {}
+
+    // Returns true while WiFi STA should run. Timers start at the first call.
+    bool update(const FailoverInput& in);
+    Interface active() const { return active_; }
+
+    // Call after PHY auto-negotiation was restored following a return.
+    void on_phy_reconfigured(uint32_t now_ms);
+    uint32_t current_return_holdoff_ms() const { return holdoff_ms_; }
+
+private:
+    static bool elapsed(uint32_t now, uint32_t since, uint32_t duration) {
+        return static_cast<uint32_t>(now - since) >= duration;
+    }
+    void count_flap();
+    void track_eth_edges(const FailoverInput& in);
+    void update_active(const FailoverInput& in);
+
+    FailoverTimings t_;
+    uint32_t holdoff_ms_;
+    uint32_t eth_ip_since_ms_ = 0;
+    uint32_t no_ip_since_ms_ = 0;
+    uint32_t last_return_ms_ = 0;
+    uint32_t settle_since_ms_ = 0;
+    bool initialized_ = false;
+    bool prev_eth_ip_ = false;
+    bool eth_seen_ip_ = false;
+    bool loss_flap_counted_ = false;
+    bool has_returned_ = false;
+    bool settling_ = false;
+    bool sta_wanted_ = false;
+    Interface active_ = Interface::None;
+};
+
+}  // namespace netmgr
