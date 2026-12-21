@@ -1,4 +1,5 @@
 #include <unity.h>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include "netmgr/core/settings_json.h"
@@ -140,6 +141,19 @@ void test_wifi_request_bad_mode() {
         wifi_req("{\"ssid\":\"x\",\"ip\":{\"mode\":\"auto\"}}", cur, out));
 }
 
+void test_ip_object_without_mode_rejected() {
+    JsonDocument doc;
+    IpSettings out;
+    bool untested = false;
+    deserializeJson(doc, "{\"ip\":{\"ip\":\"10.0.0.2\",\"netmask\":\"255.255.255.0\"}}");
+    TEST_ASSERT_EQUAL(FieldError::Mode, parse_eth_request(doc.as<JsonVariantConst>(), out, untested));
+    deserializeJson(doc, "{\"ip\":{}}");
+    TEST_ASSERT_EQUAL(FieldError::Mode, parse_eth_request(doc.as<JsonVariantConst>(), out, untested));
+    WifiSettings cur, wout;
+    TEST_ASSERT_EQUAL(FieldError::Mode,
+        wifi_req("{\"ssid\":\"x\",\"ip\":{\"ip\":\"10.0.0.2\",\"netmask\":\"255.255.255.0\"}}", cur, wout));
+}
+
 void test_wifi_request_static_ok_with_empty_gateway_dns() {
     WifiSettings cur, out;
     TEST_ASSERT_EQUAL(FieldError::None, wifi_req(
@@ -194,6 +208,40 @@ void test_serialize_cap_too_small_returns_zero() {
     TEST_ASSERT_EQUAL(0, serialize_settings(s, buf, sizeof(buf)));
 }
 
+// Fails every allocation after the first `budget` ones.
+class BudgetAllocator : public ArduinoJson::Allocator {
+public:
+    explicit BudgetAllocator(int budget) : budget_(budget) {}
+    void* allocate(size_t size) override { return take() ? malloc(size) : nullptr; }
+    void deallocate(void* ptr) override { free(ptr); }
+    void* reallocate(void* ptr, size_t new_size) override {
+        return take() ? realloc(ptr, new_size) : nullptr;
+    }
+
+private:
+    bool take() { return budget_-- > 0; }
+    int budget_;
+};
+
+void test_serialize_out_of_memory_returns_zero() {
+    Settings s = full_settings();
+    char buf[1024];
+    int zero_results = 0;
+    for (int budget = 0; budget < 64; budget++) {
+        BudgetAllocator alloc(budget);
+        const size_t n = serialize_settings(s, buf, sizeof(buf), &alloc);
+        if (n == 0) {
+            zero_results++;
+            continue;
+        }
+        Settings back;
+        TEST_ASSERT_TRUE(deserialize_settings(buf, n, back));
+        TEST_ASSERT_TRUE_MESSAGE(same_settings(s, back), buf);
+    }
+    TEST_ASSERT_GREATER_THAN(0, zero_results);
+    TEST_ASSERT_LESS_THAN(64, zero_results);
+}
+
 void test_deserialize_truncated_blob_gives_defaults() {
     Settings s = full_settings();
     char buf[1024];
@@ -210,11 +258,47 @@ void test_deserialize_wrong_version_gives_defaults() {
     TEST_ASSERT_TRUE(same_settings(out, Settings{}));
 }
 
-void test_deserialize_invalid_field_gives_defaults() {
-    const char* blob = "{\"v\":1,\"hostname\":\"a_b\"}";
+void test_deserialize_invalid_hostname_falls_back() {
+    const char* blob = "{\"v\":1,\"hostname\":\"a_b\",\"wifi\":{\"ssid\":\"home\"}}";
     Settings out = full_settings();
-    TEST_ASSERT_FALSE(deserialize_settings(blob, strlen(blob), out));
-    TEST_ASSERT_TRUE(same_settings(out, Settings{}));
+    TEST_ASSERT_TRUE(deserialize_settings(blob, strlen(blob), out));
+    TEST_ASSERT_EQUAL_STRING("", out.hostname);
+    TEST_ASSERT_EQUAL_STRING("home", out.wifi.ssid);
+}
+
+void test_deserialize_invalid_wifi_falls_back_alone() {
+    const char* blob =
+        "{\"v\":1,\"hostname\":\"hems-1\","
+        "\"wifi\":{\"ssid\":\"home\",\"password\":\"short\",\"ip\":{\"mode\":\"dhcp\"}},"
+        "\"eth\":{\"ip\":{\"mode\":\"static\",\"ip\":\"10.0.0.5\",\"netmask\":\"255.0.0.0\","
+        "\"gateway\":\"10.0.0.1\"}}}";
+    Settings expected = full_settings();
+    expected.wifi = WifiSettings{};
+    expected.eth.dns = Ipv4{};
+    Settings out;
+    TEST_ASSERT_TRUE(deserialize_settings(blob, strlen(blob), out));
+    TEST_ASSERT_TRUE(same_settings(expected, out));
+}
+
+void test_deserialize_invalid_eth_falls_back_alone() {
+    const char* blob =
+        "{\"v\":1,\"hostname\":\"hems-1\","
+        "\"wifi\":{\"ssid\":\"home\",\"password\":\"longenough\",\"ip\":{\"mode\":\"dhcp\"}},"
+        "\"eth\":{\"ip\":{\"mode\":\"static\",\"ip\":\"1.2.3\"}}}";
+    Settings out = full_settings();
+    TEST_ASSERT_TRUE(deserialize_settings(blob, strlen(blob), out));
+    TEST_ASSERT_EQUAL_STRING("hems-1", out.hostname);
+    TEST_ASSERT_EQUAL_STRING("home", out.wifi.ssid);
+    TEST_ASSERT_EQUAL_STRING("longenough", out.wifi.password);
+    TEST_ASSERT_TRUE(same_ip(IpSettings{}, out.eth));
+}
+
+void test_deserialize_stored_ip_without_mode_falls_back() {
+    const char* blob =
+        "{\"v\":1,\"wifi\":{\"ssid\":\"home\",\"ip\":{\"ip\":\"10.0.0.2\",\"netmask\":\"255.255.255.0\"}}}";
+    Settings out = full_settings();
+    TEST_ASSERT_TRUE(deserialize_settings(blob, strlen(blob), out));
+    TEST_ASSERT_EQUAL_STRING("", out.wifi.ssid);
 }
 
 int main() {
@@ -234,6 +318,11 @@ int main() {
     RUN_TEST(test_serialize_cap_too_small_returns_zero);
     RUN_TEST(test_deserialize_truncated_blob_gives_defaults);
     RUN_TEST(test_deserialize_wrong_version_gives_defaults);
-    RUN_TEST(test_deserialize_invalid_field_gives_defaults);
+    RUN_TEST(test_deserialize_invalid_hostname_falls_back);
+    RUN_TEST(test_deserialize_invalid_wifi_falls_back_alone);
+    RUN_TEST(test_deserialize_invalid_eth_falls_back_alone);
+    RUN_TEST(test_deserialize_stored_ip_without_mode_falls_back);
+    RUN_TEST(test_serialize_out_of_memory_returns_zero);
+    RUN_TEST(test_ip_object_without_mode_rejected);
     return UNITY_END();
 }

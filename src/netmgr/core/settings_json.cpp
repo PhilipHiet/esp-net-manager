@@ -52,12 +52,10 @@ FieldError read_ip(JsonVariantConst v, IpSettings& out) {
     if (!v.isNull()) {
         if (!v.is<JsonObjectConst>()) return FieldError::Mode;
         JsonVariantConst mode = v["mode"];
-        if (!mode.isNull()) {
-            if (!mode.is<const char*>()) return FieldError::Mode;
-            const char* m = mode.as<const char*>();
-            if (strcmp(m, "static") == 0) result.mode = IpMode::Static;
-            else if (strcmp(m, "dhcp") != 0) return FieldError::Mode;
-        }
+        if (!mode.is<const char*>()) return FieldError::Mode;
+        const char* m = mode.as<const char*>();
+        if (strcmp(m, "static") == 0) result.mode = IpMode::Static;
+        else if (strcmp(m, "dhcp") != 0) return FieldError::Mode;
         if (result.mode == IpMode::Static) {
             if (!read_address(v["ip"], result.ip)) return FieldError::Ip;
             if (!read_address(v["netmask"], result.netmask)) return FieldError::Netmask;
@@ -69,6 +67,38 @@ FieldError read_ip(JsonVariantConst v, IpSettings& out) {
     if (e != FieldError::None) return e;
     out = result;
     return FieldError::None;
+}
+
+// Storage sections: `out` keeps its default when the section is invalid.
+void read_stored_hostname(JsonVariantConst v, char (&out)[33]) {
+    char name[33] = {};
+    if (v.isNull() || !copy_string(v, name, sizeof(name))) return;
+    if (name[0] != '\0' && validate_hostname(name) != FieldError::None) return;
+    memcpy(out, name, sizeof(name));
+}
+
+void read_stored_wifi(JsonVariantConst v, WifiSettings& out) {
+    if (v.isNull()) return;
+    WifiSettings result;
+    JsonVariantConst ssid = v["ssid"];
+    JsonVariantConst password = v["password"];
+    if (!ssid.isNull() && !copy_string(ssid, result.ssid, sizeof(result.ssid))) return;
+    if (!password.isNull() && !copy_string(password, result.password, sizeof(result.password))) return;
+    if (read_ip(v["ip"], result.ip) != FieldError::None) return;
+    if (result.configured() && validate_wifi(result) != FieldError::None) return;
+    out = result;
+}
+
+size_t serialize_into(JsonDocument& doc, const Settings& s, char* buf, size_t cap) {
+    doc["v"] = kStorageVersion;
+    doc["hostname"] = copied(s.hostname);
+    JsonObject wifi = doc["wifi"].to<JsonObject>();
+    wifi["ssid"] = copied(s.wifi.ssid);
+    wifi["password"] = copied(s.wifi.password);
+    write_ip(wifi["ip"].to<JsonObject>(), s.wifi.ip);
+    write_ip(doc["eth"]["ip"].to<JsonObject>(), s.eth);
+    if (doc.overflowed() || measureJson(doc) + 1 > cap) return 0;
+    return serializeJson(doc, buf, cap);
 }
 
 }  // namespace
@@ -122,16 +152,14 @@ FieldError parse_hostname_request(JsonVariantConst body, char (&out)[33]) {
 
 size_t serialize_settings(const Settings& s, char* buf, size_t cap) {
     JsonDocument doc;
-    doc["v"] = kStorageVersion;
-    doc["hostname"] = copied(s.hostname);
-    JsonObject wifi = doc["wifi"].to<JsonObject>();
-    wifi["ssid"] = copied(s.wifi.ssid);
-    wifi["password"] = copied(s.wifi.password);
-    write_ip(wifi["ip"].to<JsonObject>(), s.wifi.ip);
-    write_ip(doc["eth"]["ip"].to<JsonObject>(), s.eth);
-    if (measureJson(doc) + 1 > cap) return 0;
-    return serializeJson(doc, buf, cap);
+    return serialize_into(doc, s, buf, cap);
 }
+
+size_t serialize_settings(const Settings& s, char* buf, size_t cap, ArduinoJson::Allocator* allocator) {
+    JsonDocument doc(allocator);
+    return serialize_into(doc, s, buf, cap);
+}
+
 
 bool deserialize_settings(const char* buf, size_t len, Settings& out) {
     out = Settings{};
@@ -139,24 +167,10 @@ bool deserialize_settings(const char* buf, size_t len, Settings& out) {
     if (deserializeJson(doc, buf, len) != DeserializationError::Ok) return false;
     if (doc["v"].as<int>() != kStorageVersion) return false;
 
-    Settings result;
-    JsonVariantConst hostname = doc["hostname"];
-    if (!hostname.isNull()) {
-        if (!copy_string(hostname, result.hostname, sizeof(result.hostname))) return false;
-        if (result.hostname[0] != '\0' && validate_hostname(result.hostname) != FieldError::None) return false;
-    }
-    JsonVariantConst wifi = doc["wifi"];
-    if (!wifi.isNull()) {
-        JsonVariantConst ssid = wifi["ssid"];
-        JsonVariantConst password = wifi["password"];
-        if (!ssid.isNull() && !copy_string(ssid, result.wifi.ssid, sizeof(result.wifi.ssid))) return false;
-        if (!password.isNull() &&
-            !copy_string(password, result.wifi.password, sizeof(result.wifi.password))) return false;
-        if (read_ip(wifi["ip"], result.wifi.ip) != FieldError::None) return false;
-        if (result.wifi.configured() && validate_wifi(result.wifi) != FieldError::None) return false;
-    }
-    if (read_ip(doc["eth"]["ip"], result.eth) != FieldError::None) return false;
-    out = result;
+    read_stored_hostname(doc["hostname"], out.hostname);
+    read_stored_wifi(doc["wifi"], out.wifi);
+    IpSettings eth;
+    if (read_ip(doc["eth"]["ip"], eth) == FieldError::None) out.eth = eth;
     return true;
 }
 
