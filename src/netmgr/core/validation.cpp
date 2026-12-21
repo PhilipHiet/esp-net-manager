@@ -73,7 +73,7 @@ FieldError validate_wifi(const WifiSettings& w) {
 
 FieldError validate_hostname(const char* name) {
     if (!name) return FieldError::Hostname;
-    const size_t len = strnlen(name, 34);
+    const size_t len = strnlen(name, 33);
     if (len == 0 || len > 32) return FieldError::Hostname;
     if (name[0] == '-' || name[len - 1] == '-') return FieldError::Hostname;
     for (size_t i = 0; i < len; i++) {

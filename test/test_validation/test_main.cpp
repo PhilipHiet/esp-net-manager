@@ -1,5 +1,9 @@
 #include <unity.h>
 #include <cstring>
+#if __has_include(<sys/mman.h>)
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 #include "netmgr/core/validation.h"
 
 using namespace netmgr;
@@ -131,6 +135,26 @@ void test_hostname_rules() {
     TEST_ASSERT_EQUAL(FieldError::None, validate_hostname("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
 }
 
+void test_hostname_unterminated_buffer_rejected() {
+#if __has_include(<sys/mman.h>)
+    // Buffer ends flush against an inaccessible page: any over-read faults.
+    const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+    void* mem = mmap(nullptr, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    TEST_ASSERT_TRUE(mem != MAP_FAILED);
+    char* base = static_cast<char*>(mem);
+    TEST_ASSERT_EQUAL(0, mprotect(base + page, page, PROT_NONE));
+    char* name = base + page - 33;
+#else
+    char storage[33];
+    char* name = storage;
+#endif
+    std::memset(name, 'a', 33);
+    TEST_ASSERT_EQUAL(FieldError::Hostname, validate_hostname(name));
+#if __has_include(<sys/mman.h>)
+    munmap(mem, 2 * page);
+#endif
+}
+
 void test_field_names() {
     TEST_ASSERT_EQUAL_STRING("gateway", field_name(FieldError::Gateway));
     TEST_ASSERT_EQUAL_STRING("", field_name(FieldError::None));
@@ -151,6 +175,7 @@ int main() {
     RUN_TEST(test_ssid_unterminated_rejected);
     RUN_TEST(test_password_lengths);
     RUN_TEST(test_hostname_rules);
+    RUN_TEST(test_hostname_unterminated_buffer_rejected);
     RUN_TEST(test_field_names);
     return UNITY_END();
 }
