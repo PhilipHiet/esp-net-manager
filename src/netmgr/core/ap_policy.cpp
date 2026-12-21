@@ -1,4 +1,5 @@
 #include "netmgr/core/ap_policy.h"
+#include "netmgr/core/clock.h"
 
 namespace netmgr {
 
@@ -37,7 +38,7 @@ ApAction ApPolicy::update(uint32_t now_ms, bool any_ip, bool eth_link_up, bool n
         if (!ap_active_) {
             return ApAction::None;
         }
-        if (holding_ && static_cast<uint32_t>(now_ms - hold_since_ms_) < t_.linger_ms) {
+        if (holding_ && !elapsed(now_ms, hold_since_ms_, t_.linger_ms)) {
             return ApAction::None;
         }
         return stop();
@@ -47,7 +48,7 @@ ApAction ApPolicy::update(uint32_t now_ms, bool any_ip, bool eth_link_up, bool n
         // Link up but no IP yet: restart the AP once the backoff expires.
         // Each Start doubles the wait (cap), so repeated AP-start failures
         // back off; a fresh link-up resets it above.
-        if (!ap_active_ && static_cast<uint32_t>(now_ms - link_up_since_ms_) >= link_backoff_ms_) {
+        if (!ap_active_ && elapsed(now_ms, link_up_since_ms_, link_backoff_ms_)) {
             ap_active_ = true;
             last_start_was_link_ = true;
             link_up_since_ms_ = now_ms;
@@ -59,9 +60,7 @@ ApAction ApPolicy::update(uint32_t now_ms, bool any_ip, bool eth_link_up, bool n
         return ApAction::None;
     }
 
-    // unsigned subtraction handles counter wraparound
-    if (!ap_active_ &&
-        (nothing_to_wait_for || static_cast<uint32_t>(now_ms - no_ip_since_ms_) >= t_.open_delay_ms)) {
+    if (!ap_active_ && (nothing_to_wait_for || elapsed(now_ms, no_ip_since_ms_, t_.open_delay_ms))) {
         ap_active_ = true;
         last_start_was_link_ = false;
         return ApAction::Start;

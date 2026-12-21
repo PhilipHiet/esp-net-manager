@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include "netmgr/core/clock.h"
 #include "netmgr/core/types.h"
 
 namespace netmgr {
@@ -39,9 +40,6 @@ public:
     uint32_t current_return_holdoff_ms() const { return holdoff_ms_; }
 
 private:
-    static bool elapsed(uint32_t now, uint32_t since, uint32_t duration) {
-        return static_cast<uint32_t>(now - since) >= duration;
-    }
     void count_flap();
     void track_eth_edges(const FailoverInput& in);
     void update_active(const FailoverInput& in);

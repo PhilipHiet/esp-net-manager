@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include "netmgr/core/clock.h"
 
 namespace netmgr {
 
@@ -15,10 +16,6 @@ public:
     void on_connected();
 
 private:
-    static bool elapsed(uint32_t now, uint32_t since, uint32_t duration) {
-        return static_cast<uint32_t>(now - since) >= duration;
-    }
-
     uint32_t next_delay_ms_ = kInitialMs;
     uint32_t wait_ms_ = kInitialMs;
     uint32_t last_attempt_ms_ = 0;

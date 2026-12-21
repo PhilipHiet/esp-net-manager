@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include "netmgr/core/clock.h"
 #include "netmgr/core/types.h"
 
 namespace netmgr {
@@ -40,9 +41,6 @@ public:
     ApplyKind kind() const { return kind_; }
 
 private:
-    static bool elapsed(uint32_t now, uint32_t since, uint32_t duration) {
-        return static_cast<uint32_t>(now - since) >= duration;
-    }
     uint32_t timeout_ms() const;
     ApplyCommand fail(ApplyReason r);
 
