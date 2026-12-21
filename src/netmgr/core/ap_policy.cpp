@@ -9,7 +9,15 @@ ApAction ApPolicy::stop() {
     return ApAction::Stop;
 }
 
+ApAction ApPolicy::start(bool for_link) {
+    ap_active_ = true;
+    holding_ = false;
+    last_start_was_link_ = for_link;
+    return ApAction::Start;
+}
+
 void ApPolicy::hold_open(uint32_t now_ms) {
+    if (!ap_active_) return;
     holding_ = true;
     hold_since_ms_ = now_ms;
 }
@@ -49,21 +57,17 @@ ApAction ApPolicy::update(uint32_t now_ms, bool any_ip, bool eth_link_up, bool n
         // Each Start doubles the wait (cap), so repeated AP-start failures
         // back off; a fresh link-up resets it above.
         if (!ap_active_ && elapsed(now_ms, link_up_since_ms_, link_backoff_ms_)) {
-            ap_active_ = true;
-            last_start_was_link_ = true;
             link_up_since_ms_ = now_ms;
             link_backoff_ms_ = (link_backoff_ms_ <= t_.link_backoff_max_ms / 2)
                                    ? link_backoff_ms_ * 2
                                    : t_.link_backoff_max_ms;
-            return ApAction::Start;
+            return start(true);
         }
         return ApAction::None;
     }
 
     if (!ap_active_ && (nothing_to_wait_for || elapsed(now_ms, no_ip_since_ms_, t_.open_delay_ms))) {
-        ap_active_ = true;
-        last_start_was_link_ = false;
-        return ApAction::Start;
+        return start(false);
     }
     return ApAction::None;
 }

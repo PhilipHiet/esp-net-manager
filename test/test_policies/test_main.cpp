@@ -214,8 +214,26 @@ static void test_ap_linger_keeps_open_then_stops() {
     p.hold_open(100000);
     TEST_ASSERT_EQUAL(ApAction::None, p.update(100001, true, false, false));
     TEST_ASSERT_TRUE(p.active());
+    TEST_ASSERT_EQUAL(ApAction::None, p.update(159999, true, false, false));
     TEST_ASSERT_EQUAL(ApAction::Stop, p.update(160000, true, false, false));
     TEST_ASSERT_FALSE(p.active());
+}
+
+static void test_ap_hold_open_ignored_while_inactive() {
+    ApPolicy p;
+    p.update(0, false, false, false);
+    p.hold_open(50000);
+    TEST_ASSERT_EQUAL(ApAction::Start, p.update(60000, false, false, false));
+    TEST_ASSERT_EQUAL(ApAction::Stop, p.update(61000, true, false, false));
+}
+
+static void test_ap_start_failed_clears_linger() {
+    ApPolicy p;
+    TEST_ASSERT_EQUAL(ApAction::Start, p.update(0, false, false, true));
+    p.hold_open(10);
+    p.on_start_failed(10);
+    TEST_ASSERT_EQUAL(ApAction::Start, p.update(20, false, false, true));
+    TEST_ASSERT_EQUAL(ApAction::Stop, p.update(30, true, false, false));
 }
 
 static void test_ap_link_rise_stops_even_during_linger() {
@@ -252,5 +270,7 @@ int main(int, char**) {
     RUN_TEST(test_ap_stops_on_wifi_ip);
     RUN_TEST(test_ap_linger_keeps_open_then_stops);
     RUN_TEST(test_ap_link_rise_stops_even_during_linger);
+    RUN_TEST(test_ap_hold_open_ignored_while_inactive);
+    RUN_TEST(test_ap_start_failed_clears_linger);
     return UNITY_END();
 }

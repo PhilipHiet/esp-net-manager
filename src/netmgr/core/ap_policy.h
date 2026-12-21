@@ -25,7 +25,10 @@ public:
     // nothing_to_wait_for: no Ethernet hardware and no stored WiFi -> open at once.
     ApAction update(uint32_t now_ms, bool any_ip, bool eth_link_up, bool nothing_to_wait_for);
 
-    // Successful apply via the AP: no Stop caused by any_ip for linger_ms.
+    // Keeps an active AP open: no Stop caused by any_ip for linger_ms.
+    // No-op while the AP is inactive. For a WiFi apply job started while the
+    // AP is active, the Manager calls this at job start and again on success
+    // (the STA IP reaches any_ip before the job succeeds).
     void hold_open(uint32_t now_ms);
 
     // Call after a Start action that could not be carried out.
@@ -34,6 +37,7 @@ public:
     bool active() const { return ap_active_; }
 
 private:
+    ApAction start(bool for_link);
     ApAction stop();
 
     ApTimings t_;
