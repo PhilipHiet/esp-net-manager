@@ -88,8 +88,17 @@ static void test_active_stays_wifi_during_holdoff() {
     p.update(in(t, true, true, true, true));
     p.update(in(t + 5000, true, true, true, true));
     TEST_ASSERT_EQUAL(Interface::Wifi, p.active());
-    p.update(in(t + 5100, true, true, true, false));
+}
+
+static void test_active_eth_when_wifi_lacks_ip_during_holdoff() {
+    uint32_t t;
+    FailoverPolicy p = on_wifi(t);
+    TEST_ASSERT_TRUE(p.update(in(t, true, false, true, false)));
     TEST_ASSERT_EQUAL(Interface::None, p.active());
+    TEST_ASSERT_TRUE(p.update(in(t + 100, true, true, true, false)));
+    TEST_ASSERT_EQUAL(Interface::Eth, p.active());
+    TEST_ASSERT_TRUE(p.update(in(t + 200, true, true, true, true)));
+    TEST_ASSERT_EQUAL(Interface::Wifi, p.active());
 }
 
 static void test_settle_ignores_loss_then_falls_back() {
@@ -129,6 +138,93 @@ static void test_settle_loss_recovered_is_ignored() {
     p.update(in(r + 5000, true, true, true, false));
     TEST_ASSERT_FALSE(p.update(in(r + 60000, true, true, true, false)));
     TEST_ASSERT_FALSE(p.update(in(r + 200000, true, true, true, false)));
+    TEST_ASSERT_EQUAL_UINT32(10000, p.current_return_holdoff_ms());
+}
+
+static uint32_t return_to_eth(FailoverPolicy& p, uint32_t t) {
+    p.update(in(t, true, true, true, true));
+    TEST_ASSERT_FALSE(p.update(in(t + 10000, true, true, true, true)));
+    return t + 10000;
+}
+
+static void test_scan_bounce_after_return_is_no_flap() {
+    uint32_t t;
+    FailoverPolicy p = on_wifi(t);
+    uint32_t r = return_to_eth(p, t);
+    p.on_phy_reconfigured(r + 1000);  // scan: Force10M
+    TEST_ASSERT_FALSE(p.update(in(r + 1500, true, false, true, false)));
+    TEST_ASSERT_FALSE(p.update(in(r + 4000, true, true, true, false)));
+    TEST_ASSERT_FALSE(p.update(in(r + 70000, true, true, true, false)));
+    TEST_ASSERT_EQUAL_UINT32(10000, p.current_return_holdoff_ms());
+}
+
+static void test_settle_cleared_early_on_ip_return() {
+    uint32_t t;
+    FailoverPolicy p = on_wifi(t);
+    uint32_t r = return_to_eth(p, t);
+    p.on_phy_reconfigured(r);
+    TEST_ASSERT_TRUE(p.settling(r));
+    p.update(in(r + 1000, true, false, true, false));
+    TEST_ASSERT_TRUE(p.settling(r + 1000));
+    p.update(in(r + 3000, true, true, true, false));
+    TEST_ASSERT_FALSE(p.settling(r + 3000));
+    p.update(in(r + 5000, true, false, true, false));  // loss outside settle
+    TEST_ASSERT_EQUAL_UINT32(20000, p.current_return_holdoff_ms());
+}
+
+static void test_settle_expires_at_window_end() {
+    FailoverPolicy p;
+    p.update(in(0, true, true, true, false));
+    p.on_phy_reconfigured(1000);
+    TEST_ASSERT_TRUE(p.settling(60999));
+    TEST_ASSERT_FALSE(p.settling(61000));
+}
+
+static void test_settle_while_unconfigured_no_spurious_flap() {
+    FailoverPolicy p;
+    p.update(in(0, true, true, false, false));
+    p.on_phy_reconfigured(1000);
+    for (uint32_t t = 2000; t <= 70000; t += 1000) {
+        TEST_ASSERT_FALSE(p.update(in(t, true, true, false, false)));
+    }
+    TEST_ASSERT_FALSE(p.settling(70000));
+    TEST_ASSERT_FALSE(p.update(in(100000, true, false, true, false)));
+    TEST_ASSERT_EQUAL_UINT32(10000, p.current_return_holdoff_ms());
+    TEST_ASSERT_FALSE(p.update(in(129999, true, false, true, false)));
+    TEST_ASSERT_TRUE(p.update(in(130000, true, false, true, false)));
+    TEST_ASSERT_EQUAL_UINT32(10000, p.current_return_holdoff_ms());
+}
+
+static void test_non_return_settle_without_ip_wants_sta_no_flap() {
+    FailoverPolicy p;
+    p.update(in(0, true, true, true, false));
+    p.on_phy_reconfigured(1000);  // scan ended: RestoreAuto
+    TEST_ASSERT_FALSE(p.update(in(2000, true, false, true, false)));
+    TEST_ASSERT_FALSE(p.update(in(60999, true, false, true, false)));
+    TEST_ASSERT_TRUE(p.update(in(61000, true, false, true, false)));
+    TEST_ASSERT_EQUAL_UINT32(10000, p.current_return_holdoff_ms());
+}
+
+static void test_settle_after_counted_flap_doubles_once() {
+    uint32_t t;
+    FailoverPolicy p = on_wifi(t);
+    uint32_t r = return_to_eth(p, t);
+    p.update(in(r + 1000, true, false, true, false));  // plain flap
+    TEST_ASSERT_EQUAL_UINT32(20000, p.current_return_holdoff_ms());
+    p.on_phy_reconfigured(r + 2000);
+    TEST_ASSERT_FALSE(p.update(in(r + 61999, true, false, true, false)));
+    TEST_ASSERT_TRUE(p.update(in(r + 62000, true, false, true, false)));
+    TEST_ASSERT_EQUAL_UINT32(20000, p.current_return_holdoff_ms());
+}
+
+static void test_return_expires_after_flap_window_across_wrap() {
+    uint32_t t;
+    FailoverPolicy p = on_wifi(t);
+    uint32_t r = return_to_eth(p, t);
+    for (uint64_t d = 0; d < (1ull << 32); d += (1ull << 24)) {
+        TEST_ASSERT_FALSE(p.update(in(static_cast<uint32_t>(r + d), true, true, true, false)));
+    }
+    p.update(in(r, true, false, true, false));  // exactly 2^32 ms after the return
     TEST_ASSERT_EQUAL_UINT32(10000, p.current_return_holdoff_ms());
 }
 
@@ -216,6 +312,14 @@ int main(int, char**) {
     RUN_TEST(test_eth_loss_starts_sta_after_30s);
     RUN_TEST(test_return_after_10s_stable_eth);
     RUN_TEST(test_active_stays_wifi_during_holdoff);
+    RUN_TEST(test_active_eth_when_wifi_lacks_ip_during_holdoff);
+    RUN_TEST(test_scan_bounce_after_return_is_no_flap);
+    RUN_TEST(test_settle_cleared_early_on_ip_return);
+    RUN_TEST(test_settle_expires_at_window_end);
+    RUN_TEST(test_settle_while_unconfigured_no_spurious_flap);
+    RUN_TEST(test_non_return_settle_without_ip_wants_sta_no_flap);
+    RUN_TEST(test_settle_after_counted_flap_doubles_once);
+    RUN_TEST(test_return_expires_after_flap_window_across_wrap);
     RUN_TEST(test_settle_ignores_loss_then_falls_back);
     RUN_TEST(test_settle_loss_counts_one_flap_only);
     RUN_TEST(test_settle_loss_recovered_is_ignored);

@@ -24,8 +24,9 @@ struct FailoverInput {
 };
 
 // Ethernet wins, WiFi STA is the fallback. Pure logic with a wrapping clock.
-// Return hold-off doubles on each flap (Ethernet lost again shortly after a
-// return, or still without IP after the post-return PHY settle window).
+// Return hold-off doubles on each flap: Ethernet lost again within
+// flap_window_ms of a return, or still without IP when a settle window that
+// followed such a return ends.
 class FailoverPolicy {
 public:
     explicit FailoverPolicy(const FailoverTimings& t = {})
@@ -33,15 +34,24 @@ public:
 
     // Returns true while WiFi STA should run. Timers start at the first call.
     bool update(const FailoverInput& in);
+    // Eth whenever Ethernet has an IP, unless STA is wanted and WiFi has one.
     Interface active() const { return active_; }
 
-    // Call after PHY auto-negotiation was restored following a return.
+    // Call after ANY PHY speed change (Force10M or RestoreAuto). Starts the
+    // settle window: Ethernet IP loss inside it is never a flap. The window
+    // ends early when Ethernet gets an IP again.
     void on_phy_reconfigured(uint32_t now_ms);
+    // Manager must not call ApPolicy::update while settling() unless the AP
+    // is active.
+    bool settling(uint32_t now_ms) const {
+        return settling_ && !elapsed(now_ms, settle_since_ms_, t_.settle_ms);
+    }
     uint32_t current_return_holdoff_ms() const { return holdoff_ms_; }
 
 private:
     void count_flap();
     void track_eth_edges(const FailoverInput& in);
+    bool expire_settle(const FailoverInput& in);
     void update_active(const FailoverInput& in);
 
     FailoverTimings t_;
@@ -54,8 +64,9 @@ private:
     bool prev_eth_ip_ = false;
     bool eth_seen_ip_ = false;
     bool loss_flap_counted_ = false;
-    bool has_returned_ = false;
+    bool returned_recently_ = false;
     bool settling_ = false;
+    bool settle_after_return_ = false;
     bool sta_wanted_ = false;
     Interface active_ = Interface::None;
 };

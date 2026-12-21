@@ -12,6 +12,8 @@ void FailoverPolicy::count_flap() {
 void FailoverPolicy::on_phy_reconfigured(uint32_t now_ms) {
     settling_ = true;
     settle_since_ms_ = now_ms;
+    settle_after_return_ =
+        returned_recently_ && !elapsed(now_ms, last_return_ms_, t_.flap_window_ms);
 }
 
 void FailoverPolicy::track_eth_edges(const FailoverInput& in) {
@@ -19,15 +21,18 @@ void FailoverPolicy::track_eth_edges(const FailoverInput& in) {
         eth_ip_since_ms_ = in.now_ms;
         eth_seen_ip_ = true;
         loss_flap_counted_ = false;
+        settling_ = false;
     } else if (!in.eth_has_ip && prev_eth_ip_) {
         no_ip_since_ms_ = in.now_ms;
-        bool in_settle = settling_ && !elapsed(in.now_ms, settle_since_ms_, t_.settle_ms);
-        if (!in_settle && !sta_wanted_ && has_returned_ &&
-            !elapsed(in.now_ms, last_return_ms_, t_.flap_window_ms)) {
-            count_flap();
-        }
+        if (!settling(in.now_ms) && !sta_wanted_ && returned_recently_) count_flap();
     }
     prev_eth_ip_ = in.eth_has_ip;
+}
+
+bool FailoverPolicy::expire_settle(const FailoverInput& in) {
+    if (!settling_ || settling(in.now_ms)) return false;
+    settling_ = false;
+    return !in.eth_has_ip;
 }
 
 bool FailoverPolicy::update(const FailoverInput& in) {
@@ -38,27 +43,22 @@ bool FailoverPolicy::update(const FailoverInput& in) {
         prev_eth_ip_ = in.eth_has_ip;
         eth_seen_ip_ = in.eth_has_ip;
     }
+    if (returned_recently_ && elapsed(in.now_ms, last_return_ms_, t_.flap_window_ms)) {
+        returned_recently_ = false;
+    }
 
-    if (!in.eth_present) {
-        sta_wanted_ = in.wifi_configured;
+    if (in.eth_present) track_eth_edges(in);
+    const bool settle_failed = expire_settle(in);
+
+    if (!in.eth_present || !in.wifi_configured) {
+        sta_wanted_ = !in.eth_present && in.wifi_configured;
         update_active(in);
         return sta_wanted_;
     }
 
-    track_eth_edges(in);
-
-    if (!in.wifi_configured) {
-        sta_wanted_ = false;
-        update_active(in);
-        return false;
-    }
-
-    if (settling_ && elapsed(in.now_ms, settle_since_ms_, t_.settle_ms)) {
-        settling_ = false;
-        if (!in.eth_has_ip && !sta_wanted_) {
-            sta_wanted_ = true;
-            if (!loss_flap_counted_) count_flap();
-        }
+    if (settle_failed && !sta_wanted_) {
+        sta_wanted_ = true;
+        if (settle_after_return_ && !loss_flap_counted_) count_flap();
     }
 
     if (in.eth_has_ip && elapsed(in.now_ms, eth_ip_since_ms_, t_.stable_reset_ms)) {
@@ -68,7 +68,7 @@ bool FailoverPolicy::update(const FailoverInput& in) {
     if (sta_wanted_) {
         if (in.eth_has_ip && elapsed(in.now_ms, eth_ip_since_ms_, holdoff_ms_)) {
             sta_wanted_ = false;
-            has_returned_ = true;
+            returned_recently_ = true;
             last_return_ms_ = in.now_ms;
         }
     } else if (!in.eth_has_ip && !settling_) {
@@ -81,11 +81,13 @@ bool FailoverPolicy::update(const FailoverInput& in) {
 }
 
 void FailoverPolicy::update_active(const FailoverInput& in) {
-    bool wifi_side = sta_wanted_ || !in.eth_present;
-    if (wifi_side) {
-        active_ = in.wifi_has_ip ? Interface::Wifi : Interface::None;
+    const bool wifi_side = sta_wanted_ || !in.eth_present;
+    if (wifi_side && in.wifi_has_ip) {
+        active_ = Interface::Wifi;
+    } else if (in.eth_present && in.eth_has_ip) {
+        active_ = Interface::Eth;
     } else {
-        active_ = in.eth_has_ip ? Interface::Eth : Interface::None;
+        active_ = Interface::None;
     }
 }
 
