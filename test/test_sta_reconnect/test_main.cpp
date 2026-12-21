@@ -51,7 +51,8 @@ static void test_connected_resets() {
 
 static void test_backoff_wraparound() {
     StaReconnect r;
-    uint32_t t = 0xFFFFFC00u;
+    const uint32_t t = 0xFFFFFF00u;
+    TEST_ASSERT_TRUE(static_cast<uint32_t>(t + 1000u) < t);
     r.on_attempt(t);
     TEST_ASSERT_FALSE(r.due(t + 999, false));
     TEST_ASSERT_TRUE(r.due(t + 1000, false));
